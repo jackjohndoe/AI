@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MIDE - AI Assistant</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>MIDE</h1>
+            <p class="subtitle">AI Assistant</p>
+        </header>
+
+        <div class="main-content">
+            <aside class="sidebar">
+                <div class="sidebar-header">
+                    <h2>Conversations</h2>
+                    <button id="newChatBtn" class="btn-icon" title="New Chat">+</button>
+                </div>
+                <div id="sessionsList" class="sessions-list">
+                    <!-- Sessions will be loaded here -->
+                </div>
+            </aside>
+
+            <main class="chat-container">
+                <div id="chatMessages" class="chat-messages">
+                    <div class="welcome-message">
+                        <h2>Welcome to MIDE</h2>
+                        <p>Your friendly Nigerian AI assistant. Oya, let's chat!</p>
+                        <p style="margin-top: 0.5rem; font-size: 0.9rem; color: var(--text-secondary);">Say "MIDE" to get my attention!</p>
+                    </div>
+                </div>
+
+                <div class="chat-input-container">
+                    <div class="file-upload-area" id="fileUploadArea">
+                        <input type="file" id="fileInput" multiple accept=".txt,.py,.js,.md,.pdf,.json,.csv,.xml,.html">
+                        <div class="file-drop-zone" id="fileDropZone">
+                            <span>📎 Drop files here or click to upload</span>
+                        </div>
+                        <div id="fileList" class="file-list"></div>
+                    </div>
+                    <div class="input-wrapper">
+                        <textarea 
+                            id="messageInput" 
+                            placeholder="Type your message here... (Press Enter to send, Shift+Enter for new line)"
+                            rows="1"
+                        ></textarea>
+                        <button id="sendBtn" class="btn-send">Send</button>
+                    </div>
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <script>
+        // Global state
+        let currentSessionId = null;
+        let uploadedFiles = [];
+        let eventSource = null;
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', () => {
+            initializeSession();
+            setupEventListeners();
+            loadSessions();
+        });
+
+        function initializeSession() {
+            currentSessionId = generateSessionId();
+        }
+
+        function generateSessionId() {
+            return 'session_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+        }
+
+        function setupEventListeners() {
+            const messageInput = document.getElementById('messageInput');
+            const sendBtn = document.getElementById('sendBtn');
+            const fileInput = document.getElementById('fileInput');
+            const fileDropZone = document.getElementById('fileDropZone');
+            const newChatBtn = document.getElementById('newChatBtn');
+
+            // Send message
+            sendBtn.addEventListener('click', sendMessage);
+            messageInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    sendMessage();
+                }
+            });
+
+            // Auto-resize textarea
+            messageInput.addEventListener('input', () => {
+                messageInput.style.height = 'auto';
+                messageInput.style.height = messageInput.scrollHeight + 'px';
+            });
+
+            // File upload
+            fileInput.addEventListener('change', handleFileSelect);
+            fileDropZone.addEventListener('click', () => fileInput.click());
+            
+            // Drag and drop
+            fileDropZone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                fileDropZone.classList.add('drag-over');
+            });
+            fileDropZone.addEventListener('dragleave', () => {
+                fileDropZone.classList.remove('drag-over');
+            });
+            fileDropZone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                fileDropZone.classList.remove('drag-over');
+                handleFiles(e.dataTransfer.files);
+            });
+
+            // New chat
+            newChatBtn.addEventListener('click', startNewChat);
+        }
+
+        function handleFileSelect(e) {
+            handleFiles(e.target.files);
+        }
+
+        function handleFiles(files) {
+            Array.from(files).forEach(file => {
+                uploadFile(file);
+            });
+        }
+
+        async function uploadFile(file) {
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const response = await fetch('/api/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+                if (response.ok) {
+                    uploadedFiles.push({
+                        id: data.file_id,
+                        name: data.filename
+                    });
+                    updateFileList();
+                } else {
+                    alert('Error uploading file: ' + data.error);
+                }
+            } catch (error) {
+                alert('Error uploading file: ' + error.message);
+            }
+        }
+
+        function updateFileList() {
+            const fileList = document.getElementById('fileList');
+            fileList.innerHTML = uploadedFiles.map(file => `
+                <div class="file-item">
+                    <span>📄 ${file.name}</span>
+                    <button onclick="removeFile('${file.id}')" class="btn-remove">×</button>
+                </div>
+            `).join('');
+        }
+
+        function removeFile(fileId) {
+            uploadedFiles = uploadedFiles.filter(f => f.id !== fileId);
+            updateFileList();
+        }
+
+        async function sendMessage() {
+            const messageInput = document.getElementById('messageInput');
+            const message = messageInput.value.trim();
+
+            if (!message && uploadedFiles.length === 0) {
+                return;
+            }
+
+            // Store file IDs before clearing
+            const fileIds = uploadedFiles.map(f => f.id);
+            const fileNames = uploadedFiles.map(f => f.name);
+
+            // Add user message to UI
+            addMessage('user', message, fileNames);
+
+            // Clear input and files
+            messageInput.value = '';
+            messageInput.style.height = 'auto';
+            uploadedFiles = [];
+            updateFileList();
+
+            // Hide welcome message
+            document.querySelector('.welcome-message')?.remove();
+
+            // Create assistant message container
+            const assistantMsgId = 'msg_' + Date.now();
+            const assistantContainer = addMessage('assistant', '', []);
+            assistantContainer.id = assistantMsgId;
+
+            // Send to API with streaming
+            try {
+                const response = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        message: message,
+                        session_id: currentSessionId,
+                        file_ids: fileIds
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error('Failed to get response');
+                }
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    buffer += decoder.decode(value, { stream: true });
+                    const lines = buffer.split('\n');
+                    buffer = lines.pop() || '';
+
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            const data = JSON.parse(line.slice(6));
+                            if (data.content) {
+                                appendToMessage(assistantContainer, data.content);
+                            }
+                            if (data.error) {
+                                assistantContainer.innerHTML = `<div class="error">Error: ${data.error}</div>`;
+                            }
+                        }
+                    }
+                }
+            } catch (error) {
+                assistantContainer.innerHTML = `<div class="error">Error: ${error.message}</div>`;
+            }
+        }
+
+        function addMessage(role, content, files = []) {
+            const chatMessages = document.getElementById('chatMessages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message message-${role}`;
+
+            let fileHtml = '';
+            if (files.length > 0) {
+                fileHtml = `<div class="message-files">📎 ${files.join(', ')}</div>`;
+            }
+
+            if (role === 'user') {
+                messageDiv.innerHTML = `
+                    <div class="message-content">
+                        ${fileHtml}
+                        <div class="message-text">${escapeHtml(content)}</div>
+                    </div>
+                `;
+            } else {
+                messageDiv.innerHTML = `
+                    <div class="message-content">
+                        <div class="message-text"></div>
+                    </div>
+                `;
+            }
+
+            chatMessages.appendChild(messageDiv);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+
+            return messageDiv.querySelector('.message-text');
+        }
+
+        function appendToMessage(container, text) {
+            container.textContent += text;
+            const chatMessages = document.getElementById('chatMessages');
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function startNewChat() {
+            currentSessionId = generateSessionId();
+            document.getElementById('chatMessages').innerHTML = `
+                <div class="welcome-message">
+                    <h2>Welcome to MIDE</h2>
+                    <p>Your friendly Nigerian AI assistant. Oya, let's chat!</p>
+                    <p style="margin-top: 0.5rem; font-size: 0.9rem; color: var(--text-secondary);">Say "MIDE" to get my attention!</p>
+                </div>
+            `;
+            uploadedFiles = [];
+            updateFileList();
+        }
+
+        async function loadSessions() {
+            try {
+                const response = await fetch('/api/sessions');
+                const data = await response.json();
+                if (response.ok) {
+                    displaySessions(data.sessions);
+                }
+            } catch (error) {
+                console.error('Error loading sessions:', error);
+            }
+        }
+
+        function displaySessions(sessions) {
+            const sessionsList = document.getElementById('sessionsList');
+            if (sessions.length === 0) {
+                sessionsList.innerHTML = '<div class="session-item">No conversations yet</div>';
+                return;
+            }
+
+            sessionsList.innerHTML = sessions.map(session => `
+                <div class="session-item" onclick="loadSession('${session.id}')">
+                    <div class="session-summary">${escapeHtml(session.summary)}</div>
+                </div>
+            `).join('');
+        }
+
+        async function loadSession(sessionId) {
+            currentSessionId = sessionId;
+            // Load conversation history
+            try {
+                const response = await fetch(`/api/history?session_id=${sessionId}`);
+                const data = await response.json();
+                if (response.ok) {
+                    displayHistory(data.history);
+                }
+            } catch (error) {
+                console.error('Error loading history:', error);
+            }
+        }
+
+        function displayHistory(history) {
+            const chatMessages = document.getElementById('chatMessages');
+            chatMessages.innerHTML = '';
+
+            history.forEach(msg => {
+                addMessage(msg.role, msg.content);
+            });
+        }
+    </script>
+</body>
+</html>
+
