@@ -139,3 +139,4 @@ class FileHandler:
         formatted = f"--- File: {file_name} ---\n{text_content}\n--- End of File ---"
         return formatted
 
+

@@ -79,10 +79,16 @@ def chat():
                     file_paths.append(uploaded_files[file_id]['path'])
         
         def generate():
-            """Generate streaming response."""
+            """Generate streaming response with optimized real-time streaming."""
             try:
+                import sys
+                # Flush immediately for real-time streaming
                 for chunk in mide.chat_stream(message, file_paths):
-                    yield f"data: {json.dumps({'content': chunk})}\n\n"
+                    # Yield immediately without buffering
+                    chunk_data = f"data: {json.dumps({'content': chunk})}\n\n"
+                    yield chunk_data
+                    # Force flush for real-time updates
+                    sys.stdout.flush()
                 yield f"data: {json.dumps({'done': True})}\n\n"
             except Exception as e:
                 yield f"data: {json.dumps({'error': str(e)})}\n\n"
@@ -91,8 +97,10 @@ def chat():
             stream_with_context(generate()),
             mimetype='text/event-stream',
             headers={
-                'Cache-Control': 'no-cache',
-                'X-Accel-Buffering': 'no'
+                'Cache-Control': 'no-cache, no-transform',
+                'X-Accel-Buffering': 'no',
+                'Connection': 'keep-alive',
+                'Content-Type': 'text/event-stream; charset=utf-8'
             }
         )
     

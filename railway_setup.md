@@ -65,3 +65,4 @@ MIDE_MAX_TOKENS=2000
 - **Port errors**: Railway sets PORT automatically, don't override it
 - **API errors**: Verify your API keys are set correctly in Railway variables
 
+

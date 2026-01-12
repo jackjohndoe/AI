@@ -17,7 +17,10 @@ class WebSearch:
         self._search_available = False
         self._search_type = None
         try:
-            from duckduckgo_search import DDGS
+            try:
+                from ddgs import DDGS
+            except ImportError:
+                from duckduckgo_search import DDGS
             self._search_client = DDGS()
             self._search_available = True
             self._search_type = "duckduckgo"
